@@ -1,0 +1,507 @@
+{
+  "name": "Gerador de Orçamentos — Estética",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orcamento",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "40a4730a-b81d-4255-9755-f6de5e23a350",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -416,
+        48
+      ],
+      "webhookId": "orcamento-estetica"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "procedimentos",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "ativo",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "id": "2eeec7ed-82dd-4607-8d3e-aab21c95883c",
+      "name": "Buscar Procedimentos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        32,
+        48
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "WGPhe34yplcoUip2",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "planos",
+        "returnAll": true
+      },
+      "id": "27a673a9-99c3-475b-8236-7af529572aca",
+      "name": "Buscar Planos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        256,
+        48
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "WGPhe34yplcoUip2",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "parcelamento",
+        "returnAll": true,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "ativo",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "id": "02369c36-eab2-4a1f-b998-0913c04985fc",
+      "name": "Buscar Parcelamento",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        48
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "WGPhe34yplcoUip2",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================\n// NO 1 - IF (adicione DEPOIS do Webhook)\n// Tipo: IF node (nao eh Code, eh o no \"IF\" do n8n)\n// Condicao:\n//   Value 1 (expression): {{ $json.body.text.message }}\n//   Operation: Starts With\n//   Value 2: /orcamento\n//\n// Isso filtra para so processar mensagens que comecam com /orcamento\n// Conecte a saida TRUE nos nos do Supabase\n// ============================================\n\n\n// ============================================\n// NO 2 - MONTAR PROMPT (substitua TODO o codigo)\n// ============================================\n// Formato da mensagem:\n// /orcamento Nome do Paciente, telefone, procedimento1, procedimento2\n// Exemplo: /orcamento Maria Silva, 5511999999999, Botox Full Face, Preenchimento Labial\n\nvar webhookData = $('Webhook').first().json;\nvar body = webhookData.body || webhookData;\nvar mensagem = '';\n\nif (body.text && body.text.message) {\n  mensagem = body.text.message;\n} else if (typeof body.message === 'string') {\n  mensagem = body.message;\n}\n\n// Remove o comando /orcamento\nvar conteudo = mensagem.replace(/^\\/orcamento\\s*/i, '').trim();\nvar partes = conteudo.split(',').map(function(s) { return s.trim(); });\n\n// Primeira parte = nome do paciente\nvar paciente_nome = partes[0] || 'Paciente';\n\n// Segunda parte = telefone (se parecer com numero)\nvar paciente_telefone = '';\nvar procedimentos_nomes = [];\n\nif (partes.length > 1 && /^\\d{10,}/.test(partes[1].replace(/\\D/g, ''))) {\n  paciente_telefone = partes[1].replace(/\\D/g, '');\n  procedimentos_nomes = partes.slice(2);\n} else {\n  // Se nao tem telefone, usa o do remetente\n  paciente_telefone = body.participantPhone || body.phone || '';\n  paciente_telefone = paciente_telefone.replace(/\\D/g, '');\n  procedimentos_nomes = partes.slice(1);\n}\n\n// Dados do Supabase\nvar todosProcedimentos = $('Buscar Procedimentos').all().map(function(i) { return i.json; });\nvar planos = $('Buscar Planos').all().map(function(i) { return i.json; });\nvar parcelamento = $('Buscar Parcelamento').all().map(function(i) { return i.json; });\n\n// Busca procedimentos pelo nome (busca parcial, case insensitive)\nvar selecionados = [];\nfor (var i = 0; i < procedimentos_nomes.length; i++) {\n  var busca = procedimentos_nomes[i].toLowerCase();\n  for (var j = 0; j < todosProcedimentos.length; j++) {\n    var proc = todosProcedimentos[j];\n    if (proc.nome.toLowerCase().indexOf(busca) !== -1) {\n      // Evita duplicatas\n      var jaDuplicado = false;\n      for (var d = 0; d < selecionados.length; d++) {\n        if (selecionados[d].id === proc.id) { jaDuplicado = true; break; }\n      }\n      if (!jaDuplicado) selecionados.push(proc);\n      break;\n    }\n  }\n}\n\n// Se nao encontrou nenhum procedimento, retorna erro\nif (selecionados.length === 0) {\n  return [{\n    json: {\n      erro: true,\n      mensagem_erro: 'Nenhum procedimento encontrado. Procedimentos digitados: ' + procedimentos_nomes.join(', '),\n      paciente_telefone: paciente_telefone,\n      remetente_telefone: (body.participantPhone || body.phone || '').replace(/\\D/g, '')\n    }\n  }];\n}\n\n// Monta strings legiveis pro prompt\nvar procedimentos_lista = selecionados\n  .map(function(p) { return '- ' + p.nome + ' (' + p.categoria + '): R$ ' + Number(p.preco).toFixed(2); })\n  .join('\\n');\n\nvar planos_lista = planos\n  .map(function(p) { return '- ' + p.nome + ': ' + p.desconto_pct + '% desconto' + (p.bonus ? ' | Bonus: ' + p.bonus : ''); })\n  .join('\\n');\n\nvar parcelamento_lista = parcelamento\n  .map(function(p) { return '- ' + p.label; })\n  .join('\\n');\n\nreturn [{\n  json: {\n    erro: false,\n    paciente_nome: paciente_nome,\n    paciente_telefone: paciente_telefone,\n    remetente_telefone: (body.participantPhone || body.phone || '').replace(/\\D/g, ''),\n    procedimentos_lista: procedimentos_lista,\n    planos_lista: planos_lista,\n    parcelamento_lista: parcelamento_lista,\n    procedimentos_raw: selecionados\n  }\n}];"
+      },
+      "id": "17552b99-45a2-49b5-9c45-104446ea36f9",
+      "name": "Montar Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse o JSON do GPT\nvar gptResponse = $('HTTP Request').first().json.choices[0].message.content || '';\n\nvar dados;\ntry {\n  var clean = gptResponse.replace(/```json?/g, '').replace(/```/g, '').trim();\n  dados = JSON.parse(clean);\n} catch (e) {\n  throw new Error('Falha ao parsear: ' + e.message + ' | ' + gptResponse.substring(0, 300));\n}\n\nvar promptData = $('Montar Prompt').first().json;\nvar hoje = new Date();\nvar dataFormatada = hoje.toLocaleDateString('pt-BR');\nvar codigo = 'ORC-' + hoje.getFullYear() + String(hoje.getMonth()+1).padStart(2,'0') + String(hoje.getDate()).padStart(2,'0') + '-' + Math.random().toString(36).substring(2,6).toUpperCase();\n\n// Funcao helper para extrair numero de qualquer formato\nfunction getNum(val) {\n  if (val === null || val === undefined) return 0;\n  if (typeof val === 'number') return val;\n  if (typeof val === 'object' && val.preco) return Number(val.preco);\n  if (typeof val === 'object' && val.valor) return Number(val.valor);\n  var n = Number(String(val).replace(/[^0-9.,\\-]/g, '').replace(',', '.'));\n  return isNaN(n) ? 0 : n;\n}\n\n// Procedimentos\nvar procedimentos = dados.procedimentos || [];\nvar totalGeral = 0;\nvar procHTML = '';\nfor (var pi = 0; pi < procedimentos.length; pi++) {\n  var proc = procedimentos[pi];\n  var precoProc = getNum(proc.preco) || getNum(proc.valor) || getNum(proc.preco_original) || 0;\n  totalGeral += precoProc;\n  procHTML += '<li><span>' + (proc.nome || '') + '</span><span>R$ ' + precoProc.toFixed(2) + '</span></li>';\n}\n\n// Se total nao veio nos dados, calcula\nif (!totalGeral && dados.total) {\n  totalGeral = getNum(dados.total);\n}\n\n// Normaliza planos\nvar planos = [];\nvar planosRaw = dados.planos || {};\nif (dados.orcamento && dados.orcamento.planos) {\n  planosRaw = dados.orcamento.planos;\n}\n\nif (Array.isArray(planosRaw)) {\n  for (var ai = 0; ai < planosRaw.length; ai++) {\n    var ap = planosRaw[ai];\n    var aDesc = getNum(ap.desconto || ap.desconto_pct);\n    var aTotal = getNum(ap.preco_final) || getNum(ap.valor_total) || getNum(ap.total);\n    if (!aTotal && totalGeral) aTotal = totalGeral * (1 - aDesc / 100);\n    var aVista = 0;\n    if (ap.parcelamento && ap.parcelamento.a_vista) {\n      aVista = getNum(ap.parcelamento.a_vista);\n    } else if (ap.a_vista) {\n      aVista = getNum(ap.a_vista);\n    } else if (ap.valor_a_vista) {\n      aVista = getNum(ap.valor_a_vista);\n    }\n    if (!aVista && aTotal) aVista = aTotal * 0.95;\n    planos.push({\n      nome: ap.nome || '',\n      desconto_pct: aDesc,\n      total: aTotal,\n      a_vista: aVista,\n      bonus: ap.bonus || null,\n      parcelamento: ap.parcelamento || ap.parcelas || {}\n    });\n  }\n} else {\n  var keys = Object.keys(planosRaw);\n  for (var k = 0; k < keys.length; k++) {\n    var nomePlano = keys[k];\n    var p = planosRaw[nomePlano];\n    var descPct = getNum(p.desconto || p.desconto_pct);\n    var planoTotal = getNum(p.preco_final) || getNum(p.valor_total) || getNum(p.total);\n    if (!planoTotal && totalGeral) planoTotal = totalGeral * (1 - descPct / 100);\n    var avistaVal = 0;\n    if (p.parcelamento && p.parcelamento.a_vista) {\n      avistaVal = getNum(p.parcelamento.a_vista);\n    } else if (p.a_vista) {\n      avistaVal = getNum(p.a_vista);\n    } else if (p.valor_a_vista) {\n      avistaVal = getNum(p.valor_a_vista);\n    }\n    if (!avistaVal && planoTotal) avistaVal = planoTotal * 0.95;\n    planos.push({\n      nome: nomePlano,\n      desconto_pct: descPct,\n      total: planoTotal,\n      a_vista: avistaVal,\n      bonus: p.bonus || null,\n      parcelamento: p.parcelamento || p.parcelas || {}\n    });\n  }\n}\n\nvar mensagem = dados.mensagem || '';\n\n// Gera HTML de cada plano\nfunction gerarPlanoHTML(plano, index) {\n  var isDestaque = (index === 1);\n  var desconto = plano.desconto_pct || 0;\n\n  var parcelasHTML = '';\n  var parc = plano.parcelamento || {};\n\n  if (Array.isArray(parc)) {\n    for (var i = 0; i < parc.length; i++) {\n      var pItem = parc[i];\n      parcelasHTML += '<tr><td>' + (pItem.parcelas || pItem.nome || '') + 'x</td><td>R$ ' + getNum(pItem.valor_parcela || pItem.preco || pItem.valor).toFixed(2) + '</td><td>' + (pItem.descricao || '') + '</td></tr>';\n    }\n  } else {\n    var parcKeys = Object.keys(parc);\n    for (var j = 0; j < parcKeys.length; j++) {\n      var chave = parcKeys[j];\n      if (chave === 'a_vista') continue;\n      var parcItem = parc[chave];\n      var valorParc = getNum(parcItem);\n      var descParc = '';\n      if (typeof parcItem === 'object') {\n        descParc = parcItem.descricao || '';\n      }\n      parcelasHTML += '<tr><td>' + chave + '</td><td>R$ ' + valorParc.toFixed(2) + '</td><td>' + descParc + '</td></tr>';\n    }\n  }\n\n  var cardClass = 'plano-card';\n  if (isDestaque) cardClass += ' destaque';\n\n  var result = '<div class=\"' + cardClass + '\">';\n  result += '<div class=\"plano-nome\">' + plano.nome + '</div>';\n  result += '<div class=\"plano-desconto\">' + (desconto > 0 ? desconto + '% de desconto' : 'Valor padrao') + '</div>';\n\n  if (plano.bonus) {\n    result += '<div class=\"plano-bonus\"><strong>Bonus inclusos:</strong><br>' + plano.bonus + '</div>';\n  }\n\n  result += '<div class=\"plano-total\">';\n  result += '<div class=\"valor\">R$ ' + Number(plano.total).toFixed(2) + '</div>';\n  result += '<div class=\"avista\">A vista: R$ ' + Number(plano.a_vista).toFixed(2) + '</div>';\n  result += '</div>';\n\n  if (parcelasHTML) {\n    result += '<table class=\"parcela-mini\"><tr><th>Parcelas</th><th>Valor</th><th>Info</th></tr>' + parcelasHTML + '</table>';\n  }\n\n  result += '</div>';\n  return result;\n}\n\nvar planosHTML = '';\nfor (var m = 0; m < planos.length; m++) {\n  planosHTML += gerarPlanoHTML(planos[m], m);\n}\n\nvar css = [\n  '@import url(\"https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap\");',\n  '*{margin:0;padding:0;box-sizing:border-box}',\n  'body{font-family:\"Inter\",sans-serif;color:#2d2a26;background:#fff;font-size:11px;line-height:1.5}',\n  '.page{width:210mm;min-height:297mm;padding:20mm 18mm}',\n  '.header{display:flex;justify-content:space-between;border-bottom:2px solid #c9a96e;padding-bottom:16px;margin-bottom:24px}',\n  '.logo-area h1{font-family:\"Playfair Display\",serif;font-size:26px;font-weight:700;color:#1a1a1a}',\n  '.logo-area p{font-size:10px;color:#888;margin-top:2px;letter-spacing:2px;text-transform:uppercase}',\n  '.header-info{text-align:right;font-size:9px;color:#666;line-height:1.6}',\n  '.mensagem{background:linear-gradient(135deg,#faf6f0,#f5efe5);border-left:3px solid #c9a96e;padding:14px 18px;margin-bottom:24px;font-size:11.5px;color:#4a4540;font-style:italic;border-radius:0 6px 6px 0}',\n  '.paciente-info{display:flex;justify-content:space-between;margin-bottom:20px;font-size:10px;color:#555}',\n  '.paciente-info strong{color:#1a1a1a}',\n  '.section-title{font-family:\"Playfair Display\",serif;font-size:16px;font-weight:600;color:#1a1a1a;margin-bottom:14px;padding-bottom:6px;border-bottom:1px solid #e8e0d4}',\n  '.planos-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:28px}',\n  '.plano-card{border:1px solid #e0d8cc;border-radius:8px;padding:16px 14px;background:#fff}',\n  '.plano-card.destaque{border:2px solid #c9a96e;background:linear-gradient(180deg,#fdfaf5,#fff 40%);transform:scale(1.02);position:relative}',\n  '.plano-card.destaque::before{content:\"RECOMENDADO\";position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#c9a96e;color:#fff;font-size:7.5px;font-weight:600;padding:2px 10px;border-radius:10px;letter-spacing:1.5px}',\n  '.plano-nome{font-family:\"Playfair Display\",serif;font-size:15px;font-weight:600;color:#1a1a1a;text-align:center;margin-bottom:4px}',\n  '.plano-desconto{text-align:center;font-size:9px;color:#c9a96e;font-weight:500;margin-bottom:10px}',\n  '.plano-procedimentos{list-style:none;margin-bottom:12px;padding:0}',\n  '.plano-procedimentos li{display:flex;justify-content:space-between;padding:3px 0;font-size:9.5px;border-bottom:1px dotted #e8e0d4}',\n  '.plano-procedimentos li:last-child{border-bottom:none}',\n  '.plano-bonus{background:#f9f5ee;border-radius:4px;padding:8px;font-size:8.5px;color:#8a7a5a;margin-bottom:10px;text-align:center}',\n  '.plano-bonus strong{color:#6b5d3e}',\n  '.plano-total{text-align:center;padding:10px 0;border-top:1.5px solid #e0d8cc}',\n  '.plano-total .valor{font-family:\"Playfair Display\",serif;font-size:22px;font-weight:700;color:#1a1a1a}',\n  '.plano-total .avista{font-size:10px;color:#6b8f5e;font-weight:500;margin-top:2px}',\n  '.parcela-mini{width:100%;border-collapse:collapse;font-size:8.5px;margin-top:8px}',\n  '.parcela-mini th{background:#f5efe5;padding:4px 6px;text-align:left;font-weight:600;color:#5a5248;font-size:8px}',\n  '.parcela-mini td{padding:3px 6px;border-bottom:1px solid #f0ebe3}',\n  '.conditions{background:#faf8f4;border-radius:6px;padding:12px 14px;font-size:8px;color:#888;line-height:1.6;margin-top:16px}',\n  '.conditions strong{color:#666}',\n  '.footer-info{margin-top:16px;padding-top:14px;border-top:1px solid #e8e0d4;display:flex;justify-content:space-between;font-size:8.5px;color:#999}',\n  '.brand-footer{text-align:center;margin-top:16px;padding-top:12px;border-top:2px solid #c9a96e;font-size:9px;color:#aaa;letter-spacing:1px}'\n].join(' ');\n\nvar html = '<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"UTF-8\"><style>' + css + '</style></head><body><div class=\"page\">'\n  + '<div class=\"header\"><div class=\"logo-area\"><h1>SUA CLINICA</h1><p>Estetica e Dermatologia</p></div>'\n  + '<div class=\"header-info\">Dra. Nome - CRM 00000<br>Rua Exemplo, 123 - Sao Paulo<br>(11) 99999-9999</div></div>'\n  + '<div class=\"mensagem\">' + mensagem + '</div>'\n  + '<div class=\"paciente-info\"><div><strong>Paciente:</strong> ' + promptData.paciente_nome + '</div>'\n  + '<div><strong>Data:</strong> ' + dataFormatada + '</div><div><strong>Validade:</strong> 15 dias</div></div>'\n  + '<div class=\"section-title\">Procedimentos selecionados</div>'\n  + '<ul class=\"plano-procedimentos\" style=\"margin-bottom:20px\">' + procHTML + '</ul>'\n  + '<div class=\"section-title\">Planos disponiveis para voce</div>'\n  + '<div class=\"planos-grid\">' + planosHTML + '</div>'\n  + '<div class=\"conditions\"><strong>Condicoes gerais:</strong> Orcamento valido por 15 dias. Valores sujeitos a avaliacao presencial. Pagamento via PIX, cartao ou boleto.</div>'\n  + '<div class=\"footer-info\"><span>Gerado em ' + dataFormatada + '</span><span>Codigo: ' + codigo + '</span></div>'\n  + '<div class=\"brand-footer\">SUA CLINICA - Cuidando da sua beleza com ciencia e carinho</div>'\n  + '</div></body></html>';\n\nreturn [{\n  json: {\n    html: html,\n    paciente_nome: promptData.paciente_nome,\n    paciente_telefone: promptData.paciente_telefone,\n    codigo: codigo,\n    data: dataFormatada\n  }\n}];"
+      },
+      "id": "80be6652-65fb-40c7-8709-b85ae775c9ae",
+      "name": "Montar HTML do PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://gotenberg:3000/forms/chromium/convert/html",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "files",
+              "inputDataFieldName": "=data"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "29edd6f1-42f3-4a2c-b9d2-53923aacd3c7",
+      "name": "Gotenberg HTML→PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        48
+      ],
+      "notes": "CONFIGURAÇÃO MANUAL NECESSÁRIA: Este nó precisa ser configurado manualmente no n8n. Veja as instruções no nó 'Preparar Binário para Gotenberg'."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepara o HTML como arquivo binário para o Gotenberg\nconst htmlContent = $('Montar HTML do PDF').first().json.html;\n\n// Converte HTML string para Buffer\nconst binaryData = Buffer.from(htmlContent, 'utf-8');\n\nreturn [{\n  json: {\n    paciente_nome: $('Montar HTML do PDF').first().json.paciente_nome,\n    paciente_telefone: $('Montar HTML do PDF').first().json.paciente_telefone,\n    codigo: $('Montar HTML do PDF').first().json.codigo\n  },\n  binary: {\n    data: await this.helpers.prepareBinaryData(\n      binaryData,\n      'index.html',\n      'text/html'\n    )\n  }\n}];"
+      },
+      "id": "e2baa64f-eb4d-41ba-b87d-12f1d1bbfc43",
+      "name": "Preparar Binário para Gotenberg",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        48
+      ],
+      "notes": "Converte o HTML em binário para enviar ao Gotenberg como multipart form data"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.z-api.io/instances/3F19A2B2659752E59CE66E59E5E6857E/token/B22EBE43E569B238E004403F/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Client-Token",
+              "value": "F4b0033da52d540068dc0ca9482bf49ebS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"phone\": \"{{ $json.phone }}\",\n  \"message\": \"{{ $json.message }}\"\n}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "dbce209a-cae9-437d-9c4e-9593dcb491c3",
+      "name": "Z-API Texto Intro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2272,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\"status\": \"ok\", \"codigo\": \"{{ $('Montar HTML do PDF').first().json.codigo }}\", \"paciente\": \"{{ $('Montar HTML do PDF').first().json.paciente_nome }}\"}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "e187573f-4250-4d4c-96a3-ae54fd43f5da",
+      "name": "Responder Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2496,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1152,
+        48
+      ],
+      "id": "48fe519a-012e-4ade-8b50-796bd31255f4",
+      "name": "HTTP Request",
+      "credentials": {
+        "openAiApi": {
+          "id": "g40fLg1lSuTbcMUc",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $('Montar Prompt').first().json;\n\nconst body = {\n  model: \"gpt-4o-mini\",\n  temperature: 0.3,\n  max_tokens: 2000,\n  messages: [\n    {\n      role: \"system\",\n      content: \"Você é o assistente de orçamentos de uma clínica de estética premium. Receba dados de procedimentos e gere um orçamento em JSON com 3 planos (Essencial, Premium, VIP). Aplique os descontos sobre o total. À vista = 5% extra de desconto. Calcule parcelamento com juros. Arredonde para 2 casas. Gere mensagem acolhedora (max 2 frases). Retorne APENAS JSON valido sem markdown sem crases.\"\n    },\n    {\n      role: \"user\",\n      content: \"Paciente: \" + data.paciente_nome + \" | Procedimentos: \" + data.procedimentos_lista + \" | Planos: \" + data.planos_lista + \" | Parcelamento: \" + data.parcelamento_lista + \" | Gere o orcamento em JSON.\"\n    }\n  ]\n};\n\nreturn [{ json: { body: JSON.stringify(body), paciente_nome: data.paciente_nome, paciente_telefone: data.paciente_telefone } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        48
+      ],
+      "id": "ca2ad735-7dde-42ea-adb2-c711aeb11183",
+      "name": "Montar Body GPT"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e81ed770-3ae4-4549-a4a2-31e40b62b997",
+              "leftValue": "={{ $json.body.text.message }}",
+              "rightValue": "/orcamento",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -192,
+        48
+      ],
+      "id": "6f1ecc41-5b3e-42e3-8777-fa31d56c2ad4",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "var dados = {};\ntry {\n  dados = $('Montar HTML do PDF').first().json;\n} catch(e) {\n  dados = $input.first().json;\n}\n\nvar nome = dados.paciente_nome || dados.paciente || 'Paciente';\nvar telefone = dados.paciente_telefone || dados.telefone || '';\n\nreturn [{\n  json: {\n    phone: telefone,\n    message: 'Ola, ' + nome + '! Seu orcamento personalizado esta pronto. Enviando o PDF em seguida.'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2048,
+        -48
+      ],
+      "id": "e213231a-2525-4353-bab5-01d45ec2c41e",
+      "name": "Preparar Envio"
+    },
+    {
+      "parameters": {
+        "jsCode": "var dados = $('Montar HTML do PDF').first().json;\n\nvar buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nvar base64 = buffer.toString('base64');\n\nvar nome = dados.paciente_nome || 'Paciente';\nvar telefone = dados.paciente_telefone || '';\nvar codigo = dados.codigo || 'ORC-0000';\n\nvar response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://api.z-api.io/instances/3F19A2B2659752E59CE66E59E5E6857E/token/B22EBE43E569B238E004403F/send-document/pdf',\n  headers: {\n    'Content-Type': 'application/json',\n    'Client-Token': 'F4b0033da52d540068dc0ca9482bf49ebS'\n  },\n  body: {\n    phone: telefone,\n    document: 'data:application/pdf;base64,' + base64,\n    fileName: 'Orcamento_' + nome.split(' ').join('_') + '.pdf'\n  }\n});\n\nreturn { json: response };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2304,
+        144
+      ],
+      "id": "201b96b1-6772-4c6a-85ee-b24f4bdb454a",
+      "name": "Enviar PDF Z-API"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Procedimentos": {
+      "main": [
+        [
+          {
+            "node": "Buscar Planos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Planos": {
+      "main": [
+        [
+          {
+            "node": "Buscar Parcelamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Parcelamento": {
+      "main": [
+        [
+          {
+            "node": "Montar Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Prompt": {
+      "main": [
+        [
+          {
+            "node": "Montar Body GPT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar HTML do PDF": {
+      "main": [
+        [
+          {
+            "node": "Preparar Binário para Gotenberg",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Binário para Gotenberg": {
+      "main": [
+        [
+          {
+            "node": "Gotenberg HTML→PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gotenberg HTML→PDF": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Enviar PDF Z-API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Z-API Texto Intro": {
+      "main": [
+        [
+          {
+            "node": "Responder Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Montar HTML do PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Body GPT": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Buscar Procedimentos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Preparar Envio": {
+      "main": [
+        [
+          {
+            "node": "Z-API Texto Intro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar PDF Z-API": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "c6061e18-ab5b-4dcf-a070-b49c9cc2c92f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e3d855d33b30c0c3b56b2984285608aac0d8e52c598b63c7fa4242a45a3af906"
+  },
+  "id": "empmCFqb7no7d78S",
+  "tags": [
+    {
+      "updatedAt": "2026-04-14T18:35:24.248Z",
+      "createdAt": "2026-04-14T18:35:24.248Z",
+      "id": "hktZ95cekNueRhfJ",
+      "name": "orçamento"
+    },
+    {
+      "updatedAt": "2026-04-14T18:35:24.255Z",
+      "createdAt": "2026-04-14T18:35:24.255Z",
+      "id": "QWK7qheTBcaftWM1",
+      "name": "estética"
+    },
+    {
+      "updatedAt": "2026-04-14T18:35:24.256Z",
+      "createdAt": "2026-04-14T18:35:24.256Z",
+      "id": "3jxMxyLfdhczHUHX",
+      "name": "automação"
+    }
+  ]
+}
